@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Star Piano Greeting</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Great Vibes', cursive; }
+        canvas { display: block; }
+        #overlay {
+            position: absolute;
+            top: 50%;
+            right: 5%;
+            transform: translateY(-50%);
+            color: #fff;
+            text-align: right;
+            pointer-events: none;
+            text-shadow: 0 0 20px rgba(255,255,255,0.8), 0 0 30px rgba(255,100,200,0.5);
+            font-size: clamp(2rem, 5vw, 4rem);
+            z-index: 10;
+        }
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.5);
+            font-family: sans-serif;
+            font-size: 12px;
+            letter-spacing: 2px;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <div id="overlay">Good night cutu baba,<br>I love you ❤🧿</div>
+    <div id="instructions">CLICK THE GALAXY KEYS TO PLAY</div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import * as Tone from 'https://esm.sh/tone';
+
+        // --- Configuration ---
+        const KEYS_COUNT = 14; // Two octaves of white keys
+        const starColor = 0xffffff;
+        const highlightColor = 0x00f2ff;
+
+        // --- Scene Setup ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 5, 12);
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // --- Post Processing (Bloom) ---
+        const renderScene = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0.2;
+        bloomPass.strength = 2.0;
+        bloomPass.radius = 0.5;
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        // --- Audio Setup ---
+        const synth = new Tone.PolySynth(Tone.Synth).toDestination();
+        const notes = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5', 'D5', 'E5', 'F5', 'G5', 'A5', 'B5'];
+
+        // --- Background Galaxy ---
+        const galaxyGeometry = new THREE.BufferGeometry();
+        const galaxyCount = 5000;
+        const galaxyPos = new Float32Array(galaxyCount * 3);
+        for(let i=0; i<galaxyCount*3; i++) galaxyPos[i] = (Math.random() - 0.5) * 50;
+        galaxyGeometry.setAttribute('position', new THREE.BufferAttribute(galaxyPos, 3));
+        const galaxyMaterial = new THREE.PointsMaterial({ size: 0.05, color: 0x8888ff, transparent: true, opacity: 0.6 });
+        const galaxyPoints = new THREE.Points(galaxyGeometry, galaxyMaterial);
+        scene.add(galaxyPoints);
+
+        // --- Particle Piano Keys ---
+        const keyGroup = new THREE.Group();
+        const pianoKeys = [];
+
+        function createParticleKey(x, isBlack, index) {
+            const width = isBlack ? 0.6 : 0.9;
+            const height = isBlack ? 3 : 5;
+            const depth = 1;
+            const particleCount = 400;
+            
+            const geo = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            
+            for (let i = 0; i < particleCount; i++) {
+                positions[i*3] = (Math.random() - 0.5) * width;
+                positions[i*3+1] = (Math.random() - 0.5) * height;
+                positions[i*3+2] = (Math.random() - 0.5) * depth;
+            }
+            
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                size: 0.07,
+                color: isBlack ? 0x5555ff : 0xffffff,
+                transparent: true,
+                blending: THREE.AdditiveBlending
+            });
+            
+            const points = new THREE.Points(geo, mat);
+            points.position.x = x;
+            points.position.y = isBlack ? 1 : 0;
+            points.userData = { index, isBlack, originalY: points.position.y };
+            
+            return points;
+        }
+
+        for (let i = 0; i < KEYS_COUNT; i++) {
+            const key = createParticleKey((i - KEYS_COUNT/2) * 1.1, false, i);
+            pianoKeys.push(key);
+            keyGroup.add(key);
+        }
+        scene.add(keyGroup);
+
+        // --- Interaction Logic ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        window.addEventListener('mousedown', (e) => {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(pianoKeys);
+            
+            if (intersects.length > 0) {
+                const clickedKey = intersects[0].object;
+                playNote(clickedKey);
+            }
+        });
+
+        function playNote(key) {
+            Tone.start();
+            const note = notes[key.userData.index % notes.length];
+            synth.triggerAttackRelease(note, "8n");
+
+            // Animation effect
+            key.position.y -= 0.2;
+            key.material.color.set(highlightColor);
+            
+            setTimeout(() => {
+                key.position.y = key.userData.originalY;
+                key.material.color.set(key.userData.isBlack ? 0x5555ff : 0xffffff);
+            }, 150);
+
+            spawnBurst(key.position.x);
+        }
+
+        // --- Burst Stardust Effect ---
+        const bursts = [];
+        function spawnBurst(x) {
+            const geo = new THREE.BufferGeometry();
+            const count = 30;
+            const pos = new Float32Array(count * 3);
+            const vel = [];
+            
+            for(let i=0; i<count; i++) {
+                pos[i*3] = x;
+                pos[i*3+1] = 0;
+                pos[i*3+2] = 0;
+                vel.push({
+                    x: (Math.random() - 0.5) * 0.1,
+                    y: Math.random() * 0.2 + 0.1,
+                    z: (Math.random() - 0.5) * 0.1
+                });
+            }
+            
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({ size: 0.1, color: highlightColor, transparent: true });
+            const points = new THREE.Points(geo, mat);
+            scene.add(points);
+            bursts.push({ points, vel, life: 1.0 });
+        }
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Rotate Galaxy
+            galaxyPoints.rotation.y += 0.001;
+            galaxyPoints.rotation.z += 0.0005;
+
+            // Subtle piano float
+            keyGroup.rotation.x = Math.sin(Date.now() * 0.001) * 0.05;
+
+            // Update Bursts
+            for (let i = bursts.length - 1; i >= 0; i--) {
+                const b = bursts[i];
+                const positions = b.points.geometry.attributes.position.array;
+                
+                for (let j = 0; j < b.vel.length; j++) {
+                    positions[j*3] += b.vel[j].x;
+                    positions[j*3+1] += b.vel[j].y;
+                    positions[j*3+2] += b.vel[j].z;
+                }
+                
+                b.points.geometry.attributes.position.needsUpdate = true;
+                b.life -= 0.02;
+                b.points.material.opacity = b.life;
+                
+                if (b.life <= 0) {
+                    scene.remove(b.points);
+                    bursts.splice(i, 1);
+                }
+            }
+
+            composer.render();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
